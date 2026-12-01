@@ -890,6 +890,207 @@ class PantryItemPermissionTests(APITestCase):
             'expires_today'
         )
 
+    def test_filter_pantry_items_by_household(self):
+        second_household = Household.objects.create(
+            name='Second Household',
+            owner=self.user1
+        )
+
+        Membership.objects.create(
+            user=self.user1,
+            household=second_household,
+            role='owner'
+        )
+
+        second_location = StorageLocation.objects.create(
+            household=second_household,
+            name='Second Fridge'
+        )
+
+        PantryItem.objects.create(
+            household=second_household,
+            product=self.product,
+            storage_location=second_location,
+            quantity=1
+        )
+
+        self.client.force_authenticate(user=self.user1)
+
+        response = self.client.get(
+            f'/api/pantry-items/?household={self.household.id}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['id'], self.pantry_item.id)
+
+    def test_filter_pantry_items_by_storage_location(self):
+        second_location = StorageLocation.objects.create(
+            household=self.household,
+            name='Kitchen Cabinet'
+        )
+
+        PantryItem.objects.create(
+            household=self.household,
+            product=self.product,
+            storage_location=second_location,
+            quantity=1
+        )
+
+        self.client.force_authenticate(user=self.user1)
+
+        response = self.client.get(
+            f'/api/pantry-items/?storage_location={self.storage_location.id}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['id'], self.pantry_item.id)
+
+    def test_search_pantry_items_by_product_name(self):
+        second_product = Product.objects.create(
+            name='Bread'
+        )
+
+        PantryItem.objects.create(
+            household=self.household,
+            product=second_product,
+            storage_location=self.storage_location,
+            quantity=1
+        )
+
+        self.client.force_authenticate(user=self.user1)
+
+        response = self.client.get(
+            '/api/pantry-items/?search=iLK'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['id'], self.pantry_item.id)
+
+# test łączenia filtrów
+    def test_combined_pantry_item_filters(self):
+        second_location = StorageLocation.objects.create(
+            household=self.household,
+            name='Kitchen Cabinet'
+        )
+
+        second_product = Product.objects.create(
+            name='Bread'
+        )
+
+        PantryItem.objects.create(
+            household=self.household,
+            product=self.product,
+            storage_location=second_location,
+            quantity=1
+        )
+
+        PantryItem.objects.create(
+            household=self.household,
+            product=second_product,
+            storage_location=self.storage_location,
+            quantity=1
+        )
+
+        self.client.force_authenticate(user=self.user1)
+
+        response = self.client.get(
+            f'/api/pantry-items/?storage_location={self.storage_location.id}&search=milk'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['id'], self.pantry_item.id)
+
+    def test_invalid_household_filters_return_400(self):
+        self.client.force_authenticate(user=self.user1)
+
+        invalid_values = ['banana', '-5', '0', '', '2.5']
+
+        for value in invalid_values:
+            with self.subTest(value=value):
+                response = self.client.get(
+                    f'/api/pantry-items/?household={value}'
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('household', response.data)
+
+    def test_invalid_storage_location_filters_return_400(self):
+        self.client.force_authenticate(user=self.user1)
+
+        invalid_values = ['banana', '-5', '0', '', '2.5']
+
+        for value in invalid_values:
+            with self.subTest(value=value):
+                response = self.client.get(
+                    f'/api/pantry-items/?storage_location={value}'
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('storage_location', response.data)
+
+    def test_household_filter_excludes_unauthorized_items(self):
+        self.client.force_authenticate(user=self.user2)
+
+        response = self.client.get(
+            f'/api/pantry-items/?household={self.household.id}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, [])
+
+    def test_storage_location_filter_excludes_unauthorized_items(self):
+        self.client.force_authenticate(user=self.user2)
+
+        response = self.client.get(
+            f'/api/pantry-items/?storage_location={self.storage_location.id}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, [])
+
+    def test_nonexistent_filter_ids_return_empty_list(self):
+        self.client.force_authenticate(user=self.user1)
+
+        for param in ['household', 'storage_location']:
+            with self.subTest(param=param):
+                response = self.client.get(
+                    f'/api/pantry-items/?{param}=999999'
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, [])
+
+    def test_empty_search_returns_all_items(self):
+        self.client.force_authenticate(user=self.user1)
+
+        response = self.client.get(
+            '/api/pantry-items/?search='
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['id'], self.pantry_item.id)
+
+    def test_search_handles_whitespace(self):
+        self.client.force_authenticate(user=self.user1)
+
+        for value in ['   ', '  milk  ', 'milk  ']:
+            with self.subTest(value=value):
+                response = self.client.get(
+                    '/api/pantry-items/',
+                    {'search': value}
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(response.data), 1)
+                self.assertEqual(
+                    response.data[0]['id'],
+                    self.pantry_item.id
+                )
 
 
 # ------------- testy dla miejsc przechowywania -----------------

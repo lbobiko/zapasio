@@ -111,6 +111,26 @@ class CategoryViewSet(viewsets.ModelViewSet):
 class PantryItemViewSet(viewsets.ModelViewSet):
     serializer_class = PantryItemSerializer
     permission_classes = [IsAuthenticated]
+# metoda weryfikujaca id parametrow API i zwracajaca odpowiednia wartosc
+    def _get_positive_int_param(self, param_name):
+        value = self.request.query_params.get(param_name)
+
+        if value is None:
+            return None
+
+        try:
+            value = int(value)
+        except ValueError:
+            raise ValidationError({
+                param_name: 'Identyfikator musi być liczbą całkowitą.'
+            })
+
+        if value < 1:
+            raise ValidationError({
+                param_name: 'Identyfikator musi być dodatni.'
+            })
+
+        return value
 
     def get_queryset(self):
         queryset = PantryItem.objects.filter(
@@ -123,6 +143,23 @@ class PantryItemViewSet(viewsets.ModelViewSet):
 
         if self.action != 'list':
             return queryset
+
+        household_id = self._get_positive_int_param('household')
+
+        if household_id is not None:
+            queryset = queryset.filter(household_id=household_id)
+
+        storage_location_id = self._get_positive_int_param('storage_location')
+
+        if storage_location_id is not None:
+            queryset = queryset.filter(storage_location_id=storage_location_id)
+
+# filtrowanie wedlug nazwy produktu:
+        search = self.request.query_params.get('search', '').strip()
+        if search:
+            queryset = queryset.filter(
+                product__name__icontains=search
+            )
 
         expiration_status = self.request.query_params.get(
             'expiration_status'
