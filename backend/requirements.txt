@@ -1,4 +1,14 @@
 asgiref==3.13.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
 Django==6.1.2
+django-stubs==6.1.2
+django-stubs-ext==6.1.2
 djangorestframework==3.18.3
+djangorestframework-stubs==3.18.2
+idna==3.20
+requests==2.34.2
 sqlparse==0.6.0
+types-PyYAML==6.0.12.20261103
+typing_extensions==4.16.0
+urllib3==2.8.0

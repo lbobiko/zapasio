@@ -1,5 +1,5 @@
 from rest_framework import status, viewsets
-from rest_framework.decorators import api_view, action
+from rest_framework.decorators import api_view, action, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -13,7 +13,11 @@ from .serializers import (
     ProductSerializer,
     CategorySerializer,
     PantryItemSerializer,
-    StorageLocationSerializer)
+    StorageLocationSerializer,
+    BarcodeLookupSerializer)
+from .services import (
+    get_product_by_barcode,
+    OpenFoodFactsError)
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from datetime import timedelta
@@ -343,3 +347,31 @@ class StorageLocationViewSet(viewsets.ModelViewSet):
         return Response(
             status=status.HTTP_204_NO_CONTENT
         )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def product_lookup(request):
+    serializer = BarcodeLookupSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+
+    barcode = serializer.validated_data['barcode']
+
+    try:
+        product = get_product_by_barcode(barcode)
+    except OpenFoodFactsError:
+        return Response(
+            {'detail': 'Usługa Open Food Facts jest niedostępna.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+
+    if product is None:
+        return Response(
+            {'detail': 'Nie znaleziono produktu.'},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    return Response(
+        ProductSerializer(product).data,
+        status=status.HTTP_200_OK
+    )

@@ -89,3 +89,15 @@ class StorageLocationSerializer(serializers.ModelSerializer):
                 })
 
         return attrs
+
+
+class BarcodeLookupSerializer(serializers.Serializer):
+    barcode = serializers.CharField(max_length=50)
+
+    def validate_barcode(self, value):
+        if not value.isascii() or not value.isdigit():
+            raise serializers.ValidationError(
+                'Kod kreskowy musi składać się wyłącznie z cyfr.'
+            )
+
+        return value

@@ -9,6 +9,11 @@ from django.contrib.auth import get_user_model
 from datetime import timedelta
 from django.utils import timezone
 
+from unittest.mock import Mock, patch
+from django.test import SimpleTestCase, TestCase
+
+from .services import fetch_product_by_barcode, OpenFoodFactsError, get_product_by_barcode
+import requests
 
 class ProductAPITests(APITestCase):
 
@@ -1431,3 +1436,523 @@ class PantryItemExpirationTests(APITestCase):
             serializer.data['expiration_status'],
             'expiring_soon'
         )
+
+
+# -------------- Testy Open Food Facts API --------
+class OpenFoodFactsServiceTests(SimpleTestCase):
+
+    def test_fetch_existing_product(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': 'Nutella',
+                'brands': 'Ferrero'
+            }
+        }
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            result = fetch_product_by_barcode('3017620422003')
+
+        self.assertEqual(result, {
+            'barcode': '3017620422003',
+            'name': 'Nutella',
+            'brand': 'Ferrero'
+        })
+
+    def test_fetch_nonexistent_product(self):
+        response = Mock()
+        response.status_code = 404
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            result = fetch_product_by_barcode('5908374926156')
+
+        self.assertIsNone(result)
+
+    def test_fetch_product_connection_error(self):
+        with patch(
+                'inventory.services.requests.get',
+                side_effect=requests.exceptions.ConnectionError
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+    def test_fetch_product_timeout(self):
+        with patch(
+                'inventory.services.requests.get',
+                side_effect=requests.exceptions.Timeout
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+    def test_fetch_product_server_error(self):
+        response = Mock()
+        response.status_code = 500
+
+        response.raise_for_status.side_effect = (
+            requests.exceptions.HTTPError
+        )
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+#----- sprawdzenie obsłgi wartości None z OFF jako brand
+    def test_fetch_product_without_brand(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': 'Nutella',
+                'brands': None
+            }
+        }
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            result = fetch_product_by_barcode('3017620422003')
+
+        self.assertEqual(result['brand'], '')
+        self.assertEqual(result['name'], 'Nutella')
+
+    def test_fetch_product_without_name(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': None,
+                'brands': 'Ferrero'
+            }
+        }
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            result = fetch_product_by_barcode('3017620422003')
+
+        self.assertIsNone(result)
+# ----- zbyt długie nazwy
+    def test_fetch_product_truncates_long_fields(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': 'A' * 250,
+                'brands': 'B' * 120
+            }
+        }
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            result = fetch_product_by_barcode('3017620422003')
+
+        self.assertEqual(len(result['name']), 200)
+        self.assertEqual(len(result['brand']), 100)
+        self.assertEqual(result['name'], 'A' * 200)
+        self.assertEqual(result['brand'], 'B' * 100)
+
+    def test_fetch_product_strips_whitespace(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': '  Nutella  ',
+                'brands': '  Ferrero  '
+            }
+        }
+
+        with patch('inventory.services.requests.get',
+                   return_value=response):
+            result = fetch_product_by_barcode('3017620422003')
+
+        self.assertEqual(result['name'], 'Nutella')
+        self.assertEqual(result['brand'], 'Ferrero')
+
+    def test_fetch_product_invalid_response_structure(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = ['unexpected', 'data']
+
+        with patch(
+                'inventory.services.requests.get',
+                return_value=response
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+    def test_fetch_product_invalid_product_structure(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': None
+        }
+
+        with patch(
+                'inventory.services.requests.get',
+                return_value=response
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+    def test_fetch_product_invalid_name_type(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': 12345,
+                'brands': 'Ferrero'
+            }
+        }
+
+        with patch(
+                'inventory.services.requests.get',
+                return_value=response
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+    def test_fetch_product_invalid_brand_type(self):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            'product': {
+                'product_name': 'Nutella',
+                'brands': ['Ferrero', 'Nutella']
+            }
+        }
+
+        with patch(
+                'inventory.services.requests.get',
+                return_value=response
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+    def test_fetch_product_invalid_json(self):
+        response = Mock()
+        response.status_code = 200
+
+        response.json.side_effect = (
+            requests.exceptions.JSONDecodeError(
+                'Invalid JSON', '', 0
+            )
+        )
+
+        with patch(
+                'inventory.services.requests.get',
+                return_value=response
+        ):
+            with self.assertRaises(OpenFoodFactsError):
+                fetch_product_by_barcode('3017620422003')
+
+class ProductLookupServiceTests(TestCase):
+
+    def setUp(self):
+        self.product = Product.objects.create(
+            name='Nutella',
+            barcode='3017620422003',
+            brand='Ferrero'
+        )
+
+    def test_lookup_existing_local_product(self):
+        with patch(
+            'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            result = get_product_by_barcode('3017620422003')
+
+        self.assertEqual(result, self.product)
+        mock_fetch.assert_not_called()
+# brak produktu w lokalnej bazie i znaleziono w off:
+    def test_lookup_imports_new_product(self):
+        barcode = '4008400402222'
+
+        product_data = {
+            'barcode': barcode,
+            'name': 'Kinder Chocolate',
+            'brand': 'Ferrero'
+        }
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                return_value=product_data
+        ) as mock_fetch:
+            result = get_product_by_barcode(barcode)
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertEqual(result.name, 'Kinder Chocolate')
+        self.assertEqual(result.brand, 'Ferrero')
+        self.assertEqual(result.barcode, barcode)
+
+        self.assertTrue(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+    def test_lookup_nonexistent_product(self):
+        barcode = '5908374926156'
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                return_value=None
+        ) as mock_fetch:
+            result = get_product_by_barcode(barcode)
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertIsNone(result)
+
+        self.assertFalse(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+    def test_lookup_propagates_open_food_facts_error(self):
+        barcode = '5908374926156'
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                side_effect=OpenFoodFactsError
+        ) as mock_fetch:
+            with self.assertRaises(OpenFoodFactsError):
+                get_product_by_barcode(barcode)
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertFalse(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+
+class ProductLookupAPITests(APITestCase):
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.user = User.objects.create_user(
+            username='testuser',
+            password='testpassword123'
+        )
+
+        self.product = Product.objects.create(
+            name='Nutella',
+            barcode='3017620422003',
+            brand='Ferrero'
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+    def test_lookup_existing_local_product(self):
+        with patch(
+            'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': self.product.barcode},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['id'], self.product.id)
+        self.assertEqual(response.data['name'], 'Nutella')
+        self.assertEqual(response.data['barcode'], self.product.barcode)
+
+        mock_fetch.assert_not_called()
+
+    def test_lookup_imports_new_product(self):
+        barcode = '4008400402222'
+
+        product_data = {
+            'barcode': barcode,
+            'name': 'Kinder Chocolate',
+            'brand': 'Ferrero'
+        }
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                return_value=product_data
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': barcode},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['name'], 'Kinder Chocolate')
+        self.assertEqual(response.data['brand'], 'Ferrero')
+        self.assertEqual(response.data['barcode'], barcode)
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertTrue(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+    def test_lookup_nonexistent_product(self):
+        barcode = '5908374926156'
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                return_value=None
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': barcode},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            response.data['detail'],
+            'Nie znaleziono produktu.'
+        )
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertFalse(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+    def test_lookup_invalid_barcode(self):
+        with patch(
+                'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': 'banana'},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('barcode', response.data)
+
+        mock_fetch.assert_not_called()
+
+    def test_lookup_empty_barcode(self):
+        with patch(
+                'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': ''},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('barcode', response.data)
+
+        mock_fetch.assert_not_called()
+
+    def test_lookup_missing_barcode(self):
+        with patch(
+                'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('barcode', response.data)
+
+        mock_fetch.assert_not_called()
+
+    def test_lookup_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': '4008400402222'},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 403)
+
+        mock_fetch.assert_not_called()
+
+    def test_lookup_open_food_facts_unavailable(self):
+        barcode = '5908374926156'
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                side_effect=OpenFoodFactsError
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': barcode},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.data['detail'],
+            'Usługa Open Food Facts jest niedostępna.'
+        )
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertFalse(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+    def test_lookup_rejects_get_method(self):
+        with patch(
+                'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.get(
+                '/api/products/lookup/',
+                {'barcode': self.product.barcode}
+            )
+
+        self.assertEqual(response.status_code, 405)
+
+        mock_fetch.assert_not_called()
+# ------ test kodu z zerem na początku
+    def test_lookup_preserves_leading_zero(self):
+        barcode = '012345678905'
+
+        product_data = {
+            'barcode': barcode,
+            'name': 'Test Product',
+            'brand': 'Test Brand'
+        }
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode',
+                return_value=product_data
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': barcode},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['barcode'], barcode)
+
+        mock_fetch.assert_called_once_with(barcode)
+
+        self.assertTrue(
+            Product.objects.filter(barcode=barcode).exists()
+        )
+
+    def test_lookup_rejects_non_ascii_digits(self):
+        barcode = '１２３４５６７８９０'
+
+        with patch(
+                'inventory.services.fetch_product_by_barcode'
+        ) as mock_fetch:
+            response = self.client.post(
+                '/api/products/lookup/',
+                {'barcode': barcode},
+                format='json'
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('barcode', response.data)
+
+        mock_fetch.assert_not_called()

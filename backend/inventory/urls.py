@@ -6,7 +6,8 @@ from .views import (
     product_detail,
     CategoryViewSet,
     PantryItemViewSet,
-    StorageLocationViewSet
+    StorageLocationViewSet,
+    product_lookup
 )
 
 
@@ -28,4 +29,5 @@ urlpatterns = [
     path('products/', product_list, name='product-list'),
     path('products/<int:pk>/', product_detail, name='product-detail'),
     path('', include(router.urls)),
+    path('products/lookup/', product_lookup, name='product-lookup'),
 ]
