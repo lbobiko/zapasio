@@ -781,7 +781,7 @@ class PantryItemPermissionTests(APITestCase):
             '/api/pantry-items/expiring/'
         )
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
 # ---- test dla statystyk zapasow
     def test_statistics_endpoint_returns_correct_counts(self):
         today = timezone.localdate()
@@ -864,7 +864,7 @@ class PantryItemPermissionTests(APITestCase):
             '/api/pantry-items/statistics/'
         )
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
 
     def test_statistics_endpoint_ignores_expiration_filter(self):
         self.client.force_authenticate(user=self.user1)
@@ -1870,7 +1870,7 @@ class ProductLookupAPITests(APITestCase):
                 format='json'
             )
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
 
         mock_fetch.assert_not_called()
 
